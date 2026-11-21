@@ -1,7 +1,7 @@
 /* «План-график»: календарный план и факт по всем заказам. Строка заказа — две полосы по дням: План (синяя) и Факт (зелёная;
    янтарная — меньше плана). Значения в нормо-днях (объём ÷ норма операции). Фильтры: участок, проект, заказы, статус; масштаб дни/недели.
    Нажатие на заказ раскрывает операции (план/факт в единицах операции). */
-const GT = { LEFT: 270, DAY: 26, WEEK: 66, ROW: 52, SUB: 40 };
+const GT = { LEFT: 270, DAY: 32, WEEK: 70, ROW: 54, SUB: 46 };
 const GT_WD = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'], GT_MON = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 const gtD = s => new Date(s + 'T00:00:00Z'), gtIso = d => d.toISOString().slice(0, 10), gtAdd = (s, n) => { const d = gtD(s); d.setUTCDate(d.getUTCDate() + n); return gtIso(d); };
 const gtDow = s => (gtD(s).getUTCDay() + 6) % 7;                       // 0 — понедельник
@@ -14,7 +14,7 @@ SCREENS.schedule = async v => {
   let D = null, open = {}, details = {}, lineSearch = '';
   const lines = targets.lines;
   v.innerHTML = `<div class="row" style="margin-bottom:8px"><h2 class="grow" style="margin:0">План-график</h2></div>
-    <p class="hint">Календарный план и факт по заказам. Синяя полоса — план по дням, зелёная — факт (янтарная — факт ниже плана). Значения — в нормо-днях. Нажмите на заказ, чтобы увидеть операции.</p>
+    <p class="hint">Календарный план и факт по заказам. Столбики по дням: голубой — план, зелёный — факт (янтарный — факт ниже плана), число над столбиком — значение за день. Высота столбика — в масштабе строки. Значения — в нормо-днях. Нажмите на заказ, чтобы увидеть операции.</p>
     <div class="card"><div class="row" style="align-items:end;flex-wrap:wrap;gap:10px">
       ${foreman ? '' : `<label class="f">Участок<select id="gt-wc"><option value="">Все участки</option>${centers.items.map(c => `<option value="${c.id}" ${String(F.wc) === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>`}
       <label class="f">Проект<select id="gt-pr"><option value="">Все проекты</option>${projects.items.map(p => `<option value="${p.id}" ${String(F.project) === String(p.id) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
@@ -23,7 +23,7 @@ SCREENS.schedule = async v => {
       <div class="f"><span>Масштаб</span><div class="row" style="gap:4px"><button class="small ${F.scale === 'day' ? '' : 'secondary'}" data-sc="day">Дни</button><button class="small ${F.scale === 'week' ? '' : 'secondary'}" data-sc="week">Недели</button></div></div>
       <div class="f"><span>Период</span><div class="row" style="gap:4px"><button class="small secondary" id="gt-prev" aria-label="Назад">◀</button><button class="small secondary" id="gt-today">Сегодня</button><button class="small secondary" id="gt-next" aria-label="Вперёд">▶</button><button class="small secondary" id="gt-full">Весь период</button></div></div>
     </div></div><div id="gt-sum" class="grid4" style="margin:10px 0"></div><div id="gt-chart"></div>
-    <div class="fm-legend muted"><span><i class="gt-sw plan"></i>план</span><span><i class="gt-sw fact"></i>факт</span><span><i class="gt-sw low"></i>факт ниже плана</span><span><b class="gt-due-l">▎</b>срок заказа</span><span>◆ прогноз завершения</span><span class="gt-todayl">▎</span><span>сегодня</span></div>`;
+    <div class="fm-legend muted"><span><i class="gt-sw gt-bp"></i>план</span><span><i class="gt-sw gt-bf"></i>факт</span><span><i class="gt-sw gt-bl"></i>факт ниже плана</span><span><b class="gt-due-l">▎</b>срок заказа</span><span>◆ прогноз завершения</span><span class="gt-todayl">▎</span><span>сегодня</span></div>`;
 
   /* ---------- фильтр «Заказы» ---------- */
   const ddLabel = () => $('#gt-dd-s', v).textContent = F.lines.length ? `Выбрано: ${F.lines.length} ▾` : 'Все заказы ▾';
@@ -59,16 +59,23 @@ SCREENS.schedule = async v => {
     else { let s = from; while (s <= to) { cols.push({ s, e: s }); s = gtAdd(s, 1); } }
     return cols;
   }
-  function strip(values, cols, W, today, max, scaleFor) {                          // values: iso → [план, факт]
+  /* Столбики по дням (а не сплошные ленты): слева план, справа факт; высота — доля от максимума строки, число над фактом.
+     Для будущих дней число показано над планом. Янтарный — факт ниже плана. Масштаб у каждой строки свой: числа читаются всегда. */
+  const gtVal = v => num(Math.round(v * 10) / 10);
+  function strip(values, cols, W, today, max, scaleFor, H = 40) {                 // values: iso → [план, факт]
     const idx = {}; cols.forEach((c, i) => { for (let d = c.s; d <= c.e; d = gtAdd(d, 1)) idx[d] = i; });
-    const agg = cols.map(() => [0, 0, 0]); for (const [d, [p, f]] of Object.entries(values)) { const i = idx[d]; if (i != null) { agg[i][0] += p; agg[i][1] += f; if (d < today) agg[i][2] += p; } }
-    let pl = '', fa = '';
-    agg.forEach(([p, f, pastPlan], i) => {
-      const x = i * W;
-      if (p > 0) pl += `<i class="gt-c plan" style="left:${x}px;width:${W - 2}px;opacity:${(.3 + .7 * Math.min(1, p / max)).toFixed(2)}" title="${esc(cols[i].s === cols[i].e ? fmtD(cols[i].s) : fmtD(cols[i].s) + '–' + fmtD(cols[i].e))}: план ${num(p)} ${scaleFor}"></i>`;
-      if (f > 0) fa += `<i class="gt-c ${pastPlan > 0 && f < pastPlan * .95 ? 'low' : 'fact'}" style="left:${x}px;width:${W - 2}px;opacity:${(.4 + .6 * Math.min(1, f / max)).toFixed(2)}" title="${esc(cols[i].s === cols[i].e ? fmtD(cols[i].s) : fmtD(cols[i].s) + '–' + fmtD(cols[i].e))}: факт ${num(f)} ${scaleFor}${p > 0 ? ' из плана ' + num(p) : ''}"></i>`;
+    const agg = cols.map(() => [0, 0, 0, false]);
+    for (const [d, [p, f]] of Object.entries(values)) { const i = idx[d]; if (i != null) { agg[i][0] += p; agg[i][1] += f; if (d < today) agg[i][2] += p; if (d >= today) agg[i][3] = true; } }
+    const top = Math.max(0.5, ...agg.map(a => Math.max(a[0], a[1]))), room = H - 13, bw = Math.floor((W - 4) / 2);
+    const hOf = v => Math.max(3, Math.round(v / top * room));
+    let out = '';
+    agg.forEach(([p, f, pastPlan, future], i) => {
+      const x = i * W, ttl = cols[i].s === cols[i].e ? fmtD(cols[i].s) : fmtD(cols[i].s) + '–' + fmtD(cols[i].e);
+      const tip = `${esc(ttl)}: ${p > 0 ? 'план ' + num(p) + ' ' + scaleFor : 'плана нет'}${f > 0 ? ', факт ' + num(f) + ' ' + scaleFor : ''}`;
+      if (p > 0) out += `<i class="gt-b gt-bp" ${f <= 0 && cols[i].e >= today ? `data-v="${gtVal(p)}"` : ''} style="left:${x + 2}px;width:${bw}px;height:${hOf(p)}px" title="${tip}"></i>`;
+      if (f > 0) out += `<i class="gt-b ${pastPlan > 0 && f < pastPlan * .95 ? 'gt-bl' : 'gt-bf'}" data-v="${gtVal(f)}" style="left:${x + 2 + (p > 0 ? bw + 1 : Math.floor(bw / 2))}px;width:${bw}px;height:${hOf(f)}px" title="${tip}"></i>`;
     });
-    return `<div class="gt-strip">${pl}</div><div class="gt-strip">${fa}</div>`;
+    return `<div class="gt-bars" style="height:${H}px">${out}</div>`;
   }
   const xOf = (iso, cols, W) => { if (!iso) return null; for (let i = 0; i < cols.length; i++) if (iso >= cols[i].s && iso <= cols[i].e) return i * W + (cols[i].s === cols[i].e ? W / 2 : (gtDow(iso) + .5) / 7 * W); return null; };
   function draw(rescroll) {
@@ -87,14 +94,14 @@ SCREENS.schedule = async v => {
     const hdr = cols.map((c, i) => F.scale === 'week' ? `<span style="left:${i * W}px;width:${W}px" class="${c.s <= today && today <= c.e ? 'now' : ''}">${fmtD(c.s)}</span>` : `<span style="left:${i * W}px;width:${W}px" class="${gtDow(c.s) > 4 ? 'we' : ''} ${c.s === today ? 'now' : ''}"><b>${+c.s.slice(8)}</b><small>${GT_WD[gtDow(c.s)]}</small></span>`).join('');
     const grid = (F.scale === 'day' ? cols.map((c, i) => gtDow(c.s) > 4 ? `<i class="gt-we" style="left:${i * W}px;width:${W}px"></i>` : '').join('') : cols.map((c, i) => i % 2 ? `<i class="gt-we" style="left:${i * W}px;width:${W}px"></i>` : '').join('')) + (xOf(today, cols, W) != null ? `<i class="gt-today" style="left:${xOf(today, cols, W)}px"></i>` : '');
     const marks = o => { const d = xOf(o.due, cols, W), f = xOf(o.forecast, cols, W); return (d != null ? `<i class="gt-due" style="left:${d}px" title="Срок ${fmtDY(o.due)}"></i>` : '') + (f != null ? `<i class="gt-fc ${o.due && o.forecast > o.due ? 'late' : ''}" style="left:${f}px" title="Прогноз завершения ${fmtDY(o.forecast)}"></i>` : ''); };
-    let rows = `<div class="gt-row gt-tot"><div class="gt-left"><b>Итого по выбранным</b><div class="muted" style="font-size:12px">нормо-дни</div></div><div class="gt-track" style="width:${width}px">${strip(D.totals, cols, W, today, maxTotAgg, 'н-д')}</div></div>`;
+    let rows = `<div class="gt-row gt-tot"><div class="gt-left"><b>Итого по выбранным</b><div class="muted" style="font-size:12px">нормо-дни</div></div><div class="gt-track" style="width:${width}px">${strip(D.totals, cols, W, today, maxTotAgg, 'н-д', 40)}</div></div>`;
     let proj = null;
     for (const o of orders) {
       if (o.project !== proj) { proj = o.project; rows += `<div class="gt-row gt-proj"><div class="gt-left"><b>${esc(proj || 'Без проекта')}</b></div><div class="gt-track" style="width:${width}px"></div></div>`; }
       const isOpen = !!open[o.id];
       rows += `<div class="gt-row gt-ord" data-o="${o.id}" tabindex="0" role="button" aria-expanded="${isOpen}"><div class="gt-left"><div class="gt-t"><span class="gt-car">${isOpen ? '▾' : '▸'}</span><b>${esc(o.order)}</b> · ${esc(o.product)}</div>
         <div class="gt-m"><span class="badge ${gtStatusCls(o.status)}">${esc(o.status)}</span><span class="bar gt-bar"><i style="width:${o.progress}%"></i></span><span>${num(o.progress)}%</span></div></div>
-        <div class="gt-track" style="width:${width}px" title="${esc(o.order)} · ${esc(o.product)}">${strip(o.days, cols, W, today, maxAgg, 'н-д')}${marks(o)}</div></div>`;
+        <div class="gt-track" style="width:${width}px" title="${esc(o.order)} · ${esc(o.product)}">${strip(o.days, cols, W, today, maxAgg, 'н-д', 40)}${marks(o)}</div></div>`;
       if (isOpen) rows += (details[o.id] ? details[o.id].operations.map(p => subRow(p, cols, W, today, width)).join('') : `<div class="gt-row gt-sub"><div class="gt-left muted">Загрузка операций…</div><div class="gt-track" style="width:${width}px"></div></div>`);
     }
     $('#gt-chart', v).innerHTML = `<div class="gt-scroll" id="gt-scroll"><div class="gt-inner" style="width:${GT.LEFT + width}px"><div class="gt-head"><div class="gt-left"></div><div class="gt-hd" style="width:${width}px"><div class="gt-mon">${months}</div><div class="gt-days">${hdr}</div></div></div>
@@ -104,7 +111,7 @@ SCREENS.schedule = async v => {
   }
   function subRow(p, cols, W, today, width) {
     const max = Math.max(1, ...Object.values(p.days).map(x => Math.max(...x)));
-    return `<div class="gt-row gt-sub"><div class="gt-left"><div class="gt-t">${esc(p.name)}</div><div class="gt-m muted"><span>${num(p.done)} из ${num(p.required)} ${esc(p.unit)}</span><span class="bar gt-bar"><i style="width:${p.pct}%"></i></span><span>${num(p.pct)}%</span></div>${p.sections.length ? `<div class="muted" style="font-size:12px">${esc(p.sections.join(', '))}</div>` : ''}</div><div class="gt-track" style="width:${width}px">${strip(p.days, cols, W, today, F.scale === 'week' ? max * 2 : max, esc(p.unit))}</div></div>`;
+    return `<div class="gt-row gt-sub"><div class="gt-left"><div class="gt-t">${esc(p.name)}</div><div class="gt-m muted"><span>${num(p.done)} из ${num(p.required)} ${esc(p.unit)}</span><span class="bar gt-bar"><i style="width:${p.pct}%"></i></span><span>${num(p.pct)}%</span></div>${p.sections.length ? `<div class="muted" style="font-size:12px">${esc(p.sections.join(', '))}</div>` : ''}</div><div class="gt-track" style="width:${width}px">${strip(p.days, cols, W, today, max, esc(p.unit), 32)}</div></div>`;
   }
   async function toggleOrder(id) {
     open[id] = !open[id]; draw(false); if (!open[id] || details[id]) return;

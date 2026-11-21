@@ -505,3 +505,55 @@ class ProblemRoute(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_status: Mapped[Optional[str]] = mapped_column(String(8))      # результат последней проверки: ok | error
     last_error: Mapped[Optional[str]] = mapped_column(String(300))
+
+
+class OperationNode(Base):
+    """Узел маршрута: именованная группа операций с количеством каждой на один узел (например, «Каркас»: раскрой ×4, кромление ×4, сверление ×2).
+    Принадлежит версии маршрута. per_item — сколько узлов на одно изделие. Факт по узлу отмечает выполненными входящие операции."""
+    __tablename__ = "operation_nodes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    routing_id: Mapped[int] = mapped_column(ForeignKey("routings.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    per_item: Mapped[float] = mapped_column(Float, default=1.0)
+    map_x: Mapped[Optional[float]] = mapped_column(Float)
+    map_y: Mapped[Optional[float]] = mapped_column(Float)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    __table_args__ = (UniqueConstraint("tenant_id", "routing_id", "name"),)
+
+
+class OperationNodeItem(Base):
+    """Операция в составе узла и её количество на один узел."""
+    __tablename__ = "operation_node_items"
+    node_id: Mapped[int] = mapped_column(ForeignKey("operation_nodes.id"), primary_key=True)
+    operation_id: Mapped[int] = mapped_column(ForeignKey("operations.id"), primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    qty: Mapped[float] = mapped_column(Float)
+
+
+class NodeFact(Base):
+    """Итог дня по узлу позиции заказа (сколько узлов сделано). Повторный ввод за тот же день заменяет значение."""
+    __tablename__ = "node_facts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    order_line_id: Mapped[int] = mapped_column(ForeignKey("order_lines.id"), index=True)
+    node_id: Mapped[int] = mapped_column(ForeignKey("operation_nodes.id"), index=True)
+    fact_date: Mapped[date] = mapped_column(Date, index=True)
+    qty: Mapped[float] = mapped_column(Float)
+    note: Mapped[str] = mapped_column(String(400), default="")
+    entered_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    __table_args__ = (UniqueConstraint("tenant_id", "order_line_id", "node_id", "fact_date"),)
+
+
+class NodeFactEffect(Base):
+    """Что факт по узлу добавил в факты операций: на сколько увеличен факт fact_id по операции. Нужен, чтобы при замене или отмене
+    факта по узлу снять ровно добавленное (а не работу, внесённую отдельно). created_new — строка факта создана узлом."""
+    __tablename__ = "node_fact_effects"
+    node_fact_id: Mapped[int] = mapped_column(ForeignKey("node_facts.id"), primary_key=True)
+    operation_id: Mapped[int] = mapped_column(ForeignKey("operations.id"), primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    fact_id: Mapped[int] = mapped_column(ForeignKey("facts.id"))
+    delta: Mapped[float] = mapped_column(Float)
+    created_new: Mapped[bool] = mapped_column(Boolean, default=False)

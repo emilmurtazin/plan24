@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, object_session
 
-from .. import audit, distribution, order_cleanup
+from .. import audit, distribution, nodes_service, order_cleanup
 from ..db import DB
 from ..deps import ALL, CATALOG, MANAGERS, READERS, STAFF, get_or_404, require, scoped
 from ..models import (MAX_QUAL_LEVELS, AuditLog, OperationAssignee, OrderLineOperation, Fact, FactReason, Holiday, Operation, OrderLine, PlannerSettings, Product, Project,
@@ -263,6 +263,7 @@ def _product_before_delete(db, user, obj):
     order_cleanup.purge_dead_for(db, user.tenant_id, OrderLine.product_id, obj.id, "изделие")
     rids = list(db.scalars(select(Routing.id).where(Routing.tenant_id == user.tenant_id, Routing.product_id == obj.id)))
     if rids:
+        nodes_service.drop_for_routings(db, user.tenant_id, list(rids))
         db.execute(delete(Operation).where(Operation.tenant_id == user.tenant_id, Operation.routing_id.in_(rids)))
         db.execute(delete(Routing).where(Routing.tenant_id == user.tenant_id, Routing.id.in_(rids)))
 
@@ -329,6 +330,7 @@ def new_routing_version(pid: int, copy: bool = True, name: str = "", user: User 
                              predecessors=list(o.predecessors) if o.predecessors is not None else None,
                              predecessor_pcts=dict(o.predecessor_pcts) if o.predecessor_pcts else None))
         db.flush()
+        nodes_service.copy_nodes(db, user.tenant_id, prev.id, r.id)         # узлы переходят в новую версию вместе с операциями
         db.refresh(r)
     audit.log(db, user, "routing", r.id, "create", {"product_id": pid, "version_no": r.version_no, "name": r.name})
     return routing_out(r, False)
@@ -605,6 +607,7 @@ def delete_routing(rid: int, user: User = Depends(require(*CATALOG)), db: Sessio
         raise HTTPException(409, "Это единственная версия изделия: удалить её нельзя")
     order_cleanup.purge_dead_for(db, user.tenant_id, OrderLine.routing_id, rid, "версию")
     order_cleanup.drop_operations(db, user.tenant_id, [o.id for o in r.operations])
+    nodes_service.drop_for_routings(db, user.tenant_id, [rid])
     db.execute(delete(Operation).where(Operation.tenant_id == user.tenant_id, Operation.routing_id == rid))
     was_current = r.is_current
     audit.log(db, user, "routing", rid, "delete", {"product_id": r.product_id, "version_no": r.version_no, "name": r.name})

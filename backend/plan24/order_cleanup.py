@@ -7,7 +7,8 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from .models import (DayPlanSnapshot, ExtraTask, Fact, OperationAssignee, OrderLine, OrderLineOperation, PlanItem, WorkerOrderLine)
+from .models import (DayPlanSnapshot, ExtraTask, Fact, NodeFact, NodeFactEffect, OperationAssignee, OperationNodeItem, OrderLine, OrderLineOperation, PlanItem,
+                     WorkerOrderLine)
 
 
 def dead_ids(db: Session, tenant_id: int) -> set:
@@ -26,7 +27,7 @@ def drop_operations(db: Session, tenant_id: int, op_ids: list) -> None:
     Факты живых заказов сюда не доходят — удаление операции с фактом запрещено; факты удалённых заказов стираются."""
     if not op_ids:
         return
-    for model in (PlanItem, DayPlanSnapshot, OrderLineOperation, OperationAssignee):
+    for model in (NodeFactEffect, OperationNodeItem, PlanItem, DayPlanSnapshot, OrderLineOperation, OperationAssignee):
         db.execute(delete(model).where(model.tenant_id == tenant_id, model.operation_id.in_(op_ids)))
     dead = dead_ids(db, tenant_id)
     if dead:
@@ -37,7 +38,10 @@ def purge(db: Session, tenant_id: int, ids: list) -> None:
     """Стереть позиции и всё, что на них ссылается (факты, строки планов, снимки, распределение, допуски)."""
     if not ids:
         return
-    for model in (Fact, PlanItem, DayPlanSnapshot, OrderLineOperation, WorkerOrderLine, OperationAssignee):
+    nf = list(db.scalars(select(NodeFact.id).where(NodeFact.tenant_id == tenant_id, NodeFact.order_line_id.in_(ids))))
+    if nf:                                                    # вклад фактов по узлам ссылается на факты — стирается первым
+        db.execute(delete(NodeFactEffect).where(NodeFactEffect.node_fact_id.in_(nf)))
+    for model in (NodeFact, Fact, PlanItem, DayPlanSnapshot, OrderLineOperation, WorkerOrderLine, OperationAssignee):
         db.execute(delete(model).where(model.tenant_id == tenant_id, model.order_line_id.in_(ids)))
     db.execute(update(ExtraTask).where(ExtraTask.tenant_id == tenant_id, ExtraTask.order_line_id.in_(ids)).values(order_line_id=None))
     db.execute(delete(OrderLine).where(OrderLine.tenant_id == tenant_id, OrderLine.id.in_(ids)))

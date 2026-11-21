@@ -1,5 +1,5 @@
 /* «Факты» — единое окно контроля внесённого факта (работниками и «на заказ») + ввод факта на заказ без привязки к работникам. */
-const FACT_SRC = { web: 'веб', telegram: 'Telegram', import: 'импорт' };
+const FACT_SRC = { web: 'веб', telegram: 'Telegram', import: 'импорт', node: 'узел' };
 const FACT_PAGE = 200;
 
 SCREENS.facts = async v => {
@@ -17,7 +17,7 @@ SCREENS.facts = async v => {
       <label class="f">Работник<select id="ft-w"><option value="">Все</option><option value="none" ${F.worker === 'none' ? 'selected' : ''}>— без привязки (на заказ) —</option>${workers.items.map(w => `<option value="${w.id}" ${String(F.worker) === String(w.id) ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select></label>
       <label class="f">Проект<select id="ft-p">${opt(projects.items, F.project_id, 'Все проекты')}</select></label>
       <label class="f">Статус<select id="ft-s">${opt([{ v: 'submitted', t: 'Ждёт подтверждения' }, { v: 'confirmed', t: 'Подтверждён' }], F.status, 'Любой')}</select></label>
-      <label class="f">Источник<select id="ft-src">${opt([{ v: 'web', t: 'Веб' }, { v: 'telegram', t: 'Telegram' }, { v: 'import', t: 'Импорт' }], F.source, 'Любой')}</select></label>
+      <label class="f">Источник<select id="ft-src">${opt([{ v: 'web', t: 'Веб' }, { v: 'telegram', t: 'Telegram' }, { v: 'import', t: 'Импорт' }, { v: 'node', t: 'Узел' }], F.source, 'Любой')}</select></label>
       <label class="f">Операция<input id="ft-op" value="${esc(F.operation)}" placeholder="часть названия" style="max-width:170px"></label>
       <label class="chk"><input type="checkbox" id="ft-dev" ${F.deviations ? 'checked' : ''}> <span>Только с причиной / комментарием</span></label></div></div>
     <div id="ft-sum" class="grid4" style="margin:10px 0"></div><div class="card flush scroll" id="ft-tbl"></div><div class="row" id="ft-more" style="margin-top:8px"></div>`;

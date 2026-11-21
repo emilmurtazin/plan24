@@ -7,18 +7,18 @@ SCREENS.flow = async v => {
   if (!t.lines.length && !t.routings.length) { v.innerHTML = '<h2>Карта потока</h2><div class="card muted">Пока нет ни заказов, ни маршрутов изделий. Добавьте изделие в «Каталоге изделий».</div>'; return; }
   const valid = k => k && (k[0] === 'l' ? t.lines.some(l => l.id === +k.slice(2)) : t.routings.some(r => r.id === +k.slice(2)));
   let sel = valid(S.flowSel) ? S.flowSel : (t.lines.length ? 'l:' + t.lines[0].id : 'r:' + t.routings[0].id);
-  let M = null, P = {}, view = { x: 30, y: 20, k: 1 }, pick = null, saveTimer = null, dirty = new Set();       // pick: {type:'node'|'edge', id|from,to}
+  let M = null, P = {}, PG = {}, lastRes = null, dirtyG = new Set(), view = { x: 30, y: 20, k: 1 }, pick = null, saveTimer = null, dirty = new Set();       // pick: {type:'node'|'edge', id|from,to}
   const group = (arr, key) => arr.reduce((m, x) => ((m[key(x)] = m[key(x)] || []).push(x), m), {});
   const lineOpts = Object.entries(group(t.lines, l => l.project)).map(([p, ls]) => `<optgroup label="${esc(p)}">${ls.map(l => `<option value="l:${l.id}" ${sel === 'l:' + l.id ? 'selected' : ''}>${esc(l.order)} · ${esc(l.product)} (${num(l.qty)} шт)</option>`).join('')}</optgroup>`).join('');
   const rtOpts = t.routings.length ? `<optgroup label="Версии маршрутов (без выполнения)">${t.routings.map(r => `<option value="r:${r.id}" ${sel === 'r:' + r.id ? 'selected' : ''}>${esc(r.product)} — версия ${r.version_no}${r.name ? ' «' + esc(r.name) + '»' : ''}${r.current ? '' : ' (не текущая)'}</option>`).join('')}</optgroup>` : '';
   v.innerHTML = `<div class="row" style="margin-bottom:8px"><h2 class="grow" style="margin:0">Карта потока</h2></div>
     <div class="card fm-bar"><label class="f fm-sel">Заказ или маршрут<select id="fm-sel">${lineOpts}${rtOpts}</select></label>
-      <div class="row fm-tools"><button class="small" id="fm-add" hidden>+ Карточка</button><button class="small secondary" id="fm-auto" hidden>Расставить автоматически</button>
+      <div class="row fm-tools"><button class="small" id="fm-add" hidden>+ Карточка</button><button class="small" id="fm-addg" hidden title="Группа операций с количеством; факт по узлу отмечает все его операции">+ Узел</button><button class="small secondary" id="fm-impg" hidden>Узлы из файла</button><button class="small secondary" id="fm-expg" hidden>Узлы в файл</button><button class="small secondary" id="fm-auto" hidden>Расставить автоматически</button>
       <button class="small secondary" id="fm-zo" title="Уменьшить" aria-label="Уменьшить">−</button><button class="small secondary" id="fm-zi" title="Увеличить" aria-label="Увеличить">+</button><button class="small secondary" id="fm-fit">Вписать</button></div></div>
     <div id="fm-head" class="fm-head"></div>
     <div class="fm-wrap"><div class="fm-board" id="fm-board" tabindex="0" aria-label="Доска операций"><div class="fm-world" id="fm-world"><svg class="fm-svg" id="fm-svg" width="1" height="1"></svg></div></div>
       <aside class="fm-side card" id="fm-side" aria-live="polite"></aside></div>
-    <div class="fm-legend muted"><span><i class="fm-dot d0"></i>не начата</span><span><i class="fm-dot d1"></i>в работе (заливка — доля выполнения)</span><span><i class="fm-dot d2"></i>выполнена</span><span>── связь «после»</span><span>- - связь по порядку операций</span></div>`;
+    <div class="fm-legend muted"><span><i class="fm-dot d0"></i>не начата</span><span><i class="fm-dot d1"></i>в работе (заливка — доля выполнения)</span><span><i class="fm-dot d2"></i>выполнена</span><span>── связь «после»</span><span>- - связь по порядку операций</span><span><i class="fm-dot dg"></i>узел — группа операций</span></div>`;
   const board = $('#fm-board', v), world = $('#fm-world', v), svg = $('#fm-svg', v), side = $('#fm-side', v);
   const NS = 'http://www.w3.org/2000/svg', canEdit = () => !!(M && M.can_edit);
 
@@ -30,10 +30,10 @@ SCREENS.flow = async v => {
     [...nodes].sort((a, b) => a.sequence - b.sequence || a.id - b.id).forEach(n => { const r = rows[lvl[n.id]] = (rows[lvl[n.id]] || 0); out[n.id] = { x: 20 + lvl[n.id] * (FM.W + FM.GX), y: 20 + r * (FM.H + FM.GY) }; rows[lvl[n.id]]++; });
     return out;
   }
-  const place = () => { const a = auto(M.nodes, M.edges); P = {}; M.nodes.forEach(n => P[n.id] = n.x != null && n.y != null ? { x: n.x, y: n.y } : a[n.id]); };
+  const place = () => { const a = auto(M.nodes, M.edges); P = {}; M.nodes.forEach(n => P[n.id] = n.x != null && n.y != null ? { x: n.x, y: n.y } : a[n.id]); PG = fnPlace(M, P, FM.W, FM.H); };
   const apply = () => { world.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`; };
   const fit = () => {
-    const xs = M.nodes.map(n => P[n.id]); if (!xs.length) { view = { x: 30, y: 20, k: 1 }; return apply(); }
+    const xs = [...M.nodes.map(n => P[n.id]), ...(M.groups || []).map(g => PG[g.id])].filter(Boolean); if (!xs.length) { view = { x: 30, y: 20, k: 1 }; return apply(); }
     const x0 = Math.min(...xs.map(p => p.x)) - 20, y0 = Math.min(...xs.map(p => p.y)) - 20, x1 = Math.max(...xs.map(p => p.x)) + FM.W + 20, y1 = Math.max(...xs.map(p => p.y)) + FM.H + 20;
     const bw = board.clientWidth || 900, bh = board.clientHeight || 520, k = Math.max(FM.MIN, Math.min(1, bw / (x1 - x0), bh / (y1 - y0)));
     view = { k, x: (bw - (x1 - x0) * k) / 2 - x0 * k, y: Math.max(8, (bh - (y1 - y0) * k) / 2) - y0 * k }; apply();
@@ -55,17 +55,32 @@ SCREENS.flow = async v => {
       }
       svg.appendChild(g);
     }
+    fnDrawLinks(svg, M, P, PG, pick, FM.W, FM.H);
   }
   const stateOf = n => n.foreign ? 'foreign' : n.pct == null ? 'plain' : n.pct >= 99.95 ? 'done' : n.pct > 0 ? 'part' : 'none';
   function drawCards() {
-    world.querySelectorAll('.fm-card').forEach(c => c.remove());
+    world.querySelectorAll('.fm-card,.fm-grp').forEach(c => c.remove());
+    const pg = pick && pick.type === 'group' ? (M.groups || []).find(g => g.id === pick.id) : null;
     for (const n of M.nodes) {
       const c = document.createElement('div'), st = stateOf(n), pct = n.pct == null ? 0 : n.pct;
       c.className = `fm-card st-${st}${pick && pick.type === 'node' && pick.id === n.id ? ' sel' : ''}`; c.dataset.id = n.id; c.tabIndex = 0; c.setAttribute('role', 'button');
       c.style.cssText = `left:${P[n.id].x}px;top:${P[n.id].y}px;width:${FM.W}px;height:${FM.H}px`;
       const meta = M.line ? (n.foreign ? 'другой участок' : `${num(n.done)} из ${num(n.required)} ${esc(n.unit)} · ${num(pct)}%`) : `норма ${num(n.norm_per_day)} ${esc(n.unit)}/день`;
       c.innerHTML = `<div class="fm-fill" style="width:${pct}%;--p:${pct}%"></div><div class="fm-body"><div class="fm-name" title="${esc(n.name)}">${esc(n.name)}</div><div class="fm-meta">${meta}</div>${M.line && !n.foreign && n.sections.length ? `<div class="fm-sec">${esc(n.sections.join(', '))}</div>` : ''}</div>${st === 'done' ? '<span class="fm-ok" aria-label="выполнена">✔</span>' : ''}<span class="fm-in"></span>${canEdit() ? '<span class="fm-out" title="Потяните к другой карточке, чтобы указать, что она идёт после этой"></span>' : ''}`;
-      c.setAttribute('aria-label', `${n.name}: ${n.pct == null ? '' : num(pct) + '%'}`); world.appendChild(c);
+      c.setAttribute('aria-label', `${n.name}: ${n.pct == null ? '' : num(pct) + '%'}`);
+      if (pg) { const it = pg.items.find(i => i.operation_id === n.id); c.classList.add(it ? 'in-grp' : 'dim'); if (it) c.insertAdjacentHTML('beforeend', `<span class="fn-qty" title="Количество в узле «${esc(pg.name)}»">×${num(it.qty)}</span>`); }
+      world.appendChild(c);
+    }
+    drawGroups();
+  }
+  function drawGroups() {
+    for (const g of (M.groups || [])) {
+      const c = document.createElement('div'), p = PG[g.id], done = M.line && g.pct >= 99.95;
+      c.className = `fm-grp${done ? ' st-done' : ''}${pick && pick.type === 'group' && pick.id === g.id ? ' sel' : ''}`; c.dataset.g = g.id; c.tabIndex = 0; c.setAttribute('role', 'button');
+      c.setAttribute('aria-label', `Узел ${g.name}`); c.style.cssText = `left:${p.x}px;top:${p.y}px;width:${FM.W}px;height:${FM.H}px`; c.innerHTML = fnCardHtml(g, M);
+      c.addEventListener('pointerdown', e => { e.stopPropagation(); drag = { kind: 'grp', id: g.id, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false }; board.setPointerCapture?.(e.pointerId); });
+      c.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick = { type: 'group', id: g.id }; redraw(); } });
+      world.appendChild(c);
     }
   }
   function drawHead() {
@@ -73,7 +88,9 @@ SCREENS.flow = async v => {
     $('#fm-head', v).innerHTML = l ? `<div class="card fm-line-head"><div><b>${esc(r.product)}</b> · заказ ${esc(l.order)} · ${num(l.qty)} шт${l.due ? ` · срок ${fmtDY(l.due)}` : ''}<div class="muted" style="font-size:13px">Версия маршрута ${r.version_no}${r.name ? ' «' + esc(r.name) + '»' : ''}</div></div>
       <div class="fm-total"><div class="bar"><i style="width:${l.percent}%"></i></div><b>${num(l.percent)}%</b> заказа выполнено</div></div>`
       : `<div class="card fm-line-head"><div><b>${esc(r.product)}</b> · версия ${r.version_no}${r.name ? ' «' + esc(r.name) + '»' : ''}<div class="muted" style="font-size:13px">Структура маршрута. Чтобы увидеть выполнение, выберите позицию заказа.</div></div></div>`;
-    $('#fm-add', v).hidden = !canEdit(); $('#fm-auto', v).hidden = !canEdit();
+    $('#fm-add', v).hidden = !canEdit(); $('#fm-auto', v).hidden = !canEdit(); $('#fm-addg', v).hidden = !canEdit(); $('#fm-impg', v).hidden = !canEdit(); $('#fm-expg', v).hidden = !(M.groups || []).length;
+    $('#fm-head', v).insertAdjacentHTML('beforeend', fnChips(M));
+    $$('.fn-chip', $('#fm-head', v)).forEach(b => b.onclick = () => { pick = { type: 'group', id: +b.dataset.g }; redraw(); });
   }
   function drawSide() {
     if (!M) return;
@@ -86,17 +103,23 @@ SCREENS.flow = async v => {
       const d = $('#fm-deledge', side); if (d) d.onclick = () => delLink(pick.from, pick.to);
       const pc = $('#fm-pct', side); if (pc) pc.onchange = () => setPct(pick.from, pick.to, pc.value.trim() === '' ? null : Number(pc.value)); return;
     }
+    if (pick && pick.type === 'group') {
+      const g = (M.groups || []).find(x => x.id === pick.id);
+      if (g) { side.innerHTML = fnPanel(M, g, canEdit(), lastRes && lastRes.gid === g.id ? lastRes.html : ''); fnWire(side, M, g, canEdit(), { reload: () => load(true), result: html => { lastRes = { gid: g.id, html }; }, drop: () => { pick = null; lastRes = null; } }); return; }
+    }
     const n = pick && pick.type === 'node' ? M.nodes.find(x => x.id === pick.id) : null;
-    if (!n) { side.innerHTML = `<h3>Как пользоваться</h3><ul class="fm-help"><li>Карточка — операция маршрута. Заливка показывает, какая часть объёма по заказу уже выполнена.</li>${canEdit() ? '<li>Потяните карточку, чтобы переставить. Потяните точку справа на карточке к другой — получится связь «после».</li><li>Нажмите на стрелку, чтобы удалить связь.</li><li>«+ Карточка» добавляет операцию.</li>' : '<li>Нажмите на карточку или стрелку, чтобы увидеть подробности.</li>'}<li>Колесо мыши — масштаб, перетаскивание фона — сдвиг.</li></ul>`; return; }
+    if (!n) { side.innerHTML = `<h3>Как пользоваться</h3><ul class="fm-help"><li>Карточка — операция маршрута. Заливка показывает, какая часть объёма по заказу уже выполнена.</li>${canEdit() ? '<li>Потяните карточку, чтобы переставить. Потяните точку справа на карточке к другой — получится связь «после».</li><li>Нажмите на стрелку, чтобы удалить связь.</li><li>«+ Карточка» добавляет операцию.</li><li>«+ Узел» — группа операций с количеством каждой. Нажмите на узел: подсветятся его операции; для заказа можно внести факт по узлу — операции отметятся выполненными.</li>' : '<li>Нажмите на карточку или стрелку, чтобы увидеть подробности.</li>'}<li>Колесо мыши — масштаб, перетаскивание фона — сдвиг.</li></ul>`; return; }
     const others = M.nodes.filter(x => x.id !== n.id && !n.predecessors.includes(x.name));
     side.innerHTML = `<h3>${esc(n.name)}</h3>
       <dl class="fm-dl">${M.line ? (n.foreign ? '<dt>Выполнение</dt><dd class="muted">другой участок</dd>' : `<dt>Выполнено</dt><dd><b>${num(n.done)}</b> из ${num(n.required)} ${esc(n.unit)} (${num(n.pct)}%)</dd>${n.sections.length ? `<dt>Участки</dt><dd>${esc(n.sections.join(', '))}</dd>` : ''}`) : ''}
         <dt>Норма в день</dt><dd>${num(n.norm_per_day)} ${esc(n.unit)}</dd><dt>На изделие</dt><dd>${num(n.per_item)}</dd><dt>Порядок</dt><dd>${num(n.sequence)}</dd></dl>
       ${workBlock(n)}
+      ${fnOpGroups(M, n)}
       <h4>Идёт после</h4>${n.predecessors.length ? `<ul class="fm-preds">${n.predecessors.map(p => `<li><span>${esc(p)}<span class="muted fm-pp">${(n.predecessor_pcts || {})[p] != null ? ' · после ' + num(n.predecessor_pcts[p]) + '%' : (n.default_pct != null && n.default_pct < 100 ? ' · после ' + num(n.default_pct) + '%' : '')}</span></span>${canEdit() ? ` <span class="fm-pps"><input type="number" min="1" max="100" step="any" data-pp="${esc(p)}" value="${(n.predecessor_pcts || {})[p] ?? ''}" placeholder="${n.default_pct != null && n.default_pct < 100 ? n.default_pct : 100}" aria-label="Партия по предшественнику ${esc(p)}, %" title="Партия, %: когда ${esc(p)} выполнена на столько, ${esc(n.name)} может стартовать"><button class="small secondary" data-rm="${esc(p)}" aria-label="Убрать связь с ${esc(p)}">×</button></span>` : ''}</li>`).join('')}</ul>` : '<p class="muted">Нет — операция может начинаться сразу.</p>'}
       ${n.implicit && n.predecessors.length ? '<p class="muted fm-note">Связи заданы порядком операций (пунктир). При изменении они станут явными.</p>' : ''}
       ${canEdit() ? `<label class="f">Добавить предшественника<select id="fm-padd"><option value="">— выбрать —</option>${others.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join('')}</select></label><button class="danger" id="fm-delnode">Удалить карточку</button>${warn}` : ''}`;
     wireWork(n);
+    $$('.fn-chip', side).forEach(b => b.onclick = () => { pick = { type: 'group', id: +b.dataset.g }; redraw(); });
     $$('[data-rm]', side).forEach(b => b.onclick = () => delLink(M.nodes.find(x => x.name === b.dataset.rm).id, n.id));
     $$('[data-pp]', side).forEach(i => i.onchange = () => setPct(M.nodes.find(x => x.name === i.dataset.pp).id, n.id, i.value.trim() === '' ? null : Number(i.value)));
     const pa = $('#fm-padd', side); if (pa) pa.onchange = () => pa.value && addLink(+pa.value, n.id);
@@ -168,6 +191,7 @@ SCREENS.flow = async v => {
     try {
       M = await GET('/flow-map?' + (sel[0] === 'l' ? 'order_line_id=' : 'routing_id=') + sel.slice(2));
       if (pick && pick.type === 'node' && !M.nodes.some(n => n.id === pick.id)) pick = null;
+      if (pick && pick.type === 'group' && !(M.groups || []).some(g => g.id === pick.id)) pick = null;
       if (pick && pick.type === 'edge' && !M.edges.some(e => e.from === pick.from && e.to === pick.to)) pick = null;
       place(); drawHead(); redraw(); if (!keep) fit();
     } catch (e) { toast(errText(e), true); side.innerHTML = `<div class="err">${esc(errText(e))}</div>`; }
@@ -177,6 +201,9 @@ SCREENS.flow = async v => {
   async function delLink(from, to) { try { await DEL(`/flow-map/${M.routing.id}/links?from_id=${from}&to_id=${to}`); pick = { type: 'node', id: to }; await load(true); } catch (e) { toast(errText(e), true); } }
   const saveLayout = () => { clearTimeout(saveTimer); saveTimer = setTimeout(async () => { const ids = [...dirty]; dirty.clear(); if (!ids.length || !canEdit()) return;
     try { await PUT(`/flow-map/${M.routing.id}/layout`, { positions: ids.map(id => ({ id, x: P[id].x, y: P[id].y })) }); } catch (e) { toast(errText(e), true); } }, 400); };
+
+  const saveGLayout = () => { setTimeout(async () => { const ids = [...dirtyG]; dirtyG.clear(); if (!ids.length || !canEdit()) return;
+    try { await PUT('/nodes/layout', { positions: ids.map(id => ({ id, x: PG[id].x, y: PG[id].y })) }); } catch (e) { toast(errText(e), true); } }, 300); };
 
   /* ---------- перетаскивание, связи, сдвиг, масштаб ---------- */
   let drag = null;
@@ -192,6 +219,11 @@ SCREENS.flow = async v => {
   board.addEventListener('pointermove', e => {
     if (!drag) return;
     if (drag.kind === 'pan') { if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 3) drag.moved = true; view.x = drag.ox + e.clientX - drag.sx; view.y = drag.oy + e.clientY - drag.sy; apply(); }
+    else if (drag.kind === 'grp') {
+      const dx = (e.clientX - drag.sx) / view.k, dy = (e.clientY - drag.sy) / view.k; if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+      if (!canEdit()) return; drag.moved = true; PG[drag.id] = { x: Math.round(drag.ox + dx), y: Math.round(drag.oy + dy) };
+      const c = world.querySelector(`.fm-grp[data-g="${drag.id}"]`); c.style.left = PG[drag.id].x + 'px'; c.style.top = PG[drag.id].y + 'px'; drawEdges();
+    }
     else if (drag.kind === 'card') {
       const dx = (e.clientX - drag.sx) / view.k, dy = (e.clientY - drag.sy) / view.k; if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
       if (!canEdit()) return; drag.moved = true; P[drag.id] = { x: Math.round(drag.ox + dx), y: Math.round(drag.oy + dy) };
@@ -201,6 +233,7 @@ SCREENS.flow = async v => {
   const finish = e => {
     if (!drag) return; const d = drag; drag = null; board.releasePointerCapture?.(e.pointerId);
     if (d.kind === 'link') { d.tmp.remove(); const t2 = document.elementFromPoint(e.clientX, e.clientY)?.closest('.fm-card'); if (t2 && +t2.dataset.id !== d.from) addLink(d.from, +t2.dataset.id); return; }
+    if (d.kind === 'grp') { if (d.moved) { dirtyG.add(d.id); saveGLayout(); } else { pick = { type: 'group', id: d.id }; redraw(); } return; }
     if (d.kind === 'card') { if (d.moved) { dirty.add(d.id); saveLayout(); } else { pick = { type: 'node', id: d.id }; redraw(); } return; }
     if (d.kind === 'pan' && !d.moved) { pick = null; redraw(); }
   };
@@ -212,6 +245,9 @@ SCREENS.flow = async v => {
   $('#fm-sel', v).onchange = e => { sel = S.flowSel = e.target.value; pick = null; load(); };
   $('#fm-auto', v).onclick = async () => { const a = auto(M.nodes, M.edges); try { await PUT(`/flow-map/${M.routing.id}/layout`, { positions: M.nodes.map(n => ({ id: n.id, x: a[n.id].x, y: a[n.id].y })) }); await load(); toast('Карточки расставлены'); } catch (e) { toast(errText(e), true); } };
   $('#fm-add', v).onclick = () => flowAddCard(M, P, view, board, async id => { pick = { type: 'node', id }; await load(true); });
+  $('#fm-addg', v).onclick = () => fnAddModal(M, async id => { pick = { type: 'group', id }; await load(true); });
+  $('#fm-impg', v).onclick = () => fnImport(M, async () => { await load(true); });
+  $('#fm-expg', v).onclick = () => fnExport(M);
   S.flowSel = sel; await load();
 };
 

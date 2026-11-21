@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import audit, distribution, progress
+from .. import audit, distribution, nodes_service, progress
 from ..db import DB
 from ..deps import CATALOG, READERS, STAFF, get_or_404, get_today, require
 from ..models import Fact, Operation, OperationAssignee, OrderLine, OrderLineOperation, Product, Project, Routing, User, Worker, WorkCenter
@@ -132,6 +132,7 @@ def flow_map(order_line_id: Optional[int] = None, routing_id: Optional[int] = No
         extra = {"workers": [{"id": w.id, "name": w.name, "skill": w.skill, "work_center_id": w.work_center_id} for w in ws],
                  "sections": [{"id": k, "name": v} for k, v in centers.items() if user.role != "foreman" or k == user.work_center_id],
                  "can_fact": user.role in STAFF, "can_assign": user.role in STAFF, "today": today.isoformat()}
+    extra["groups"] = nodes_service.groups_payload(db, t, r.id, ol)                      # узлы (группы операций) на карте
     return {**extra, "routing": {"id": r.id, "product": product.name if product else "", "version_no": r.version_no, "name": r.name, "used": used},
             "line": ({"id": ol.id, "order": ol.ext_id or f"№{ol.id}", "qty": ol.qty, "percent": prog["percent"],
                       "due": ol.due_date.isoformat() if ol.due_date else None} if ol else None),

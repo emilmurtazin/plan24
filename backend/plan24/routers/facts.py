@@ -189,7 +189,7 @@ def journal(date_from: Optional[date] = None, date_to: Optional[date] = None, wo
                                            if needle in n.lower()] or [0]))
     if status in ("submitted", "confirmed"):
         cond.append(Fact.status == status)
-    if source in ("web", "telegram", "import"):
+    if source in ("web", "telegram", "import", "node"):
         cond.append(Fact.source == source)
     if deviations:
         cond.append(or_(Fact.reason_id.is_not(None), Fact.note != ""))
