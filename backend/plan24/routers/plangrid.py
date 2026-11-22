@@ -143,6 +143,22 @@ def grid(order_line_id: int, start: Optional[date] = None, user: User = Depends(
         ids, _ = manual.get(a.operation_id, ([], a.strict))
         ids.append(a.worker_id)
         manual[a.operation_id] = (ids, a.strict)
+    # выполнено по дням (до сегодня включительно): сумма фактов по операции и разбивка по работникам; бригадир — только свои факты
+    done_cells: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+    past_days = [d for d in days if d <= today]
+    if past_days:
+        for f in db.scalars(select(Fact).where(Fact.tenant_id == user.tenant_id, Fact.order_line_id == ol.id, Fact.deleted_at.is_(None),
+                                               Fact.fact_date.in_(past_days), Fact.qty > 0)):
+            if user.role == "foreman" and not ((f.worker_id in wname) or (f.worker_id is None and f.work_center_id == user.work_center_id)):
+                continue
+            done_cells[f.operation_id][f.fact_date.isoformat()][f.worker_id] += f.qty
+    wlabel = {}
+    for ids in done_cells.values():
+        for per in ids.values():
+            for wid in per:
+                if wid is not None and wid not in wlabel:
+                    ww = wname.get(wid) or db.get(Worker, wid)
+                    wlabel[wid] = ww.name if ww else "?"
     out_ops = []
     for op in ops:
         required = math.ceil(ol.qty * op.per_item - 1e-9)
@@ -160,7 +176,10 @@ def grid(order_line_id: int, start: Optional[date] = None, user: User = Depends(
                         "sections": sorted(centers[c] for c in cs if c in centers),
                         "eligible": eligible, "distributed": bool(cs) or not has_centers, "section_ids": sorted(cs),
                         "assignees": manual.get(op.id, ([], True))[0], "assign_strict": manual.get(op.id, ([], True))[1],
-                        "cells": {d.isoformat(): cells.get((op.id, d.isoformat()), []) for d in days}})
+                        "cells": {d.isoformat(): cells.get((op.id, d.isoformat()), []) for d in days},
+                        "done_cells": {dt: {"qty": sum(per.values()), "by": sorted(({"worker": wlabel.get(wid) if wid is not None else None, "qty": q} for wid, q in per.items()),
+                                                                                  key=lambda x: (x["worker"] is None, x["worker"] or ""))}
+                                       for dt, per in done_cells.get(op.id, {}).items()}})
     return {"order": _label(db, ol), "start": start.isoformat(), "today": today.isoformat(), "efficiency": eff(), "plan_id": plan.id,
             "days": [{"date": d.isoformat(), "wd": WD[d.weekday()], "workday": planning.is_work_day(db, user.tenant_id, d), "past": d < today} for d in days],
             "operations": out_ops,

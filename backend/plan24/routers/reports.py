@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import dashboard as dashboard_service
-from .. import distribution, order_status, progress, reports_service, snapshots
+from .. import distribution, load_live, order_status, progress, reports_service, snapshots
 from ..db import DB
 from ..deps import READERS, STAFF, ALL, get_or_404, get_today, require, scoped
 from ..models import (Fact, Operation, OrderLine, Plan, PlanItem, Product, Project, User, WorkCenter, Worker)
@@ -77,11 +77,12 @@ def order_status_by_operations(order_line_id: int, user: User = Depends(require(
 
 
 @router.get("/load")
-def load(user: User = Depends(require(*READERS)), db: Session = DB):
+def load(user: User = Depends(require(*READERS)), db: Session = DB, today: date = Depends(get_today)):
+    """Загрузка считается по текущим данным (строки плана, факт, работники), а не по снимку при перепланировании — правки видны сразу."""
     p = _active(db, user)
     if not p:
         return {"plan_id": None}
-    lm = dict(p.summary["load"])
+    lm = load_live.build(db, user.tenant_id, p, today)
     if user.role == "foreman":
         keep = [n for n in lm["workers"] if lm["worker_info"].get(n, {}).get("work_center_id") == user.work_center_id]
         lm = {**lm, "workers": keep, **{k: {n: lm[k][n] for n in keep} for k in ("plan", "fact", "deviation")}}

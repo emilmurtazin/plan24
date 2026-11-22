@@ -89,7 +89,15 @@ SCREENS.grid = async v => {
       td.append(sel);
     } else if (!items.length && !d.past) td.append(gh('span', { class: 'muted', text: op.distributed ? 'нет работников' : 'не распределена' }));
     const tot = items.reduce((a, i) => a + i.qty, 0);
-    if (tot) td.append(gh('div', { class: 'gtot', text: `Итого: ${tot}` }));
+    if (tot) td.append(gh('div', { class: 'gtot', text: d.past ? `План: ${tot}` : `Итого: ${tot}` }));
+    /* выполнено за день (прошедшие дни и сегодня): сумма фактов по операции и кто сколько сделал */
+    const dc = (op.done_cells || {})[d.date];
+    if (dc) {
+      const short = tot > 0 && dc.qty < tot;
+      td.append(gh('div', { class: 'gdone' + (short ? ' short' : ''), title: `Выполнено ${num(dc.qty)}${tot ? ' из плана ' + tot : ''}` },
+        gh('b', { text: `Выполнено: ${num(dc.qty)}` }),
+        dc.by.map(x => gh('div', { class: 'gdw', text: `${x.worker || 'на заказ'} — ${num(x.qty)}` }))));
+    } else if (d.past && d.workday && !items.length) td.append(gh('span', { class: 'muted', text: '—' }));
     return td;
   }
 
@@ -123,7 +131,7 @@ SCREENS.grid = async v => {
           gh('button', { class: 'small secondary', onclick: () => { S.gridStart = null; load(true); } }, 'Сегодня'))),
       gh('label', { class: 'f' }, 'Заказ', sel),
       gh('p', { class: 'hint' }, 'Выберите работника в ячейке — подставится норма (с учётом производительности, остатка по заказу и свободной части дня), а день работника закрепится: перепланирование назначенное не изменит. Количество можно поправить. Чтобы закрепить работника за операцией целиком, выберите его в строке операции («Исполнитель») и нажмите «Применить к плану». ⚠ — квалификация ниже требуемой. «×» снимает назначение (если у работника в этот день больше ничего нет, закрепление снимается). Прошедшие дни доступны только для просмотра.'),
-      gh('div', { class: 'glegend' }, gh('span', { class: 'lg full' }, 'весь объём в плане'), gh('span', { class: 'lg over' }, 'запланировано больше нужного'), gh('span', { class: 'lg short' }, 'есть неназначенный остаток')),
+      gh('div', { class: 'glegend' }, gh('span', { class: 'lg done' }, 'выполнено за прошедший день'), gh('span', { class: 'lg full' }, 'весь объём в плане'), gh('span', { class: 'lg over' }, 'запланировано больше нужного'), gh('span', { class: 'lg short' }, 'есть неназначенный остаток')),
       gh('div', { class: 'card flush gridwrap' }, gh('table', { class: 'gridt' }, head, rows)));
   }
   await load();

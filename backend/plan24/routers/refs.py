@@ -10,10 +10,10 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, object_session
 
-from .. import audit, distribution, nodes_service, order_cleanup
+from .. import audit, distribution, names, nodes_service, order_cleanup
 from ..db import DB
 from ..deps import ALL, CATALOG, MANAGERS, READERS, STAFF, get_or_404, require, scoped
-from ..models import (MAX_QUAL_LEVELS, AuditLog, OperationAssignee, OrderLineOperation, Fact, FactReason, Holiday, Operation, OrderLine, PlannerSettings, Product, Project,
+from ..models import (MAX_QUAL_LEVELS, AuditLog, WorkerMachine, OperationAssignee, OrderLineOperation, Fact, FactReason, Holiday, Operation, OrderLine, PlannerSettings, Product, Project,
                       Routing, User, WorkCenter, Worker, WorkerAbsence, WorkerOrderLine)
 from .crud import make_crud, row
 
@@ -107,7 +107,9 @@ make_crud(router, "/projects", Project, ProjectIn, ProjectPatch, "project", befo
 
 
 class WorkerIn(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: Optional[str] = Field(None, min_length=1, max_length=120)      # для совместимости: «Имя Фамилия» одной строкой; лучше first_name + last_name
+    first_name: Optional[str] = Field(None, max_length=100)
+    last_name: Optional[str] = Field(None, max_length=100)
     work_center_id: Optional[int] = None
     perf: float = Field(1.0, gt=0, le=10)
     skill: float = Field(1, gt=0, le=10)
@@ -118,6 +120,8 @@ class WorkerIn(BaseModel):
 
 class WorkerPatch(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=120)
+    first_name: Optional[str] = Field(None, max_length=100)
+    last_name: Optional[str] = Field(None, max_length=100)
     work_center_id: Optional[int] = None
     perf: Optional[float] = Field(None, gt=0, le=10)
     skill: Optional[float] = Field(None, gt=0, le=10)
@@ -151,7 +155,35 @@ def _worker_check(user, w):
         raise HTTPException(404, "Не найдено")               # чужой участок для бригадира — как будто записи нет
 
 
+def _worker_names_create(data):
+    first, last, full = names.resolve(data.get("first_name"), data.get("last_name"), data.get("name"))
+    if len(full) > 120:
+        raise HTTPException(422, "Имя и фамилия вместе длиннее 120 символов")
+    data["first_name"], data["last_name"], data["name"] = first, last, full
+
+
+def _worker_names_update(obj, data):
+    """Имя и фамилия меняются раздельно; полное имя пересобирается. Старый клиент может прислать одно поле name."""
+    if "first_name" in data or "last_name" in data:
+        first = (data.get("first_name", obj.first_name) or "").strip()
+        last = (data.get("last_name", obj.last_name) or "").strip()
+        if not first:
+            raise HTTPException(422, "Укажите имя")
+        if not last and obj.last_name:                       # у прежних записей из одного слова фамилии нет — их можно не заполнять
+            raise HTTPException(422, "Укажите фамилию")
+    elif "name" in data and data["name"] is not None:
+        first, last = names.split_name(data["name"])
+    else:
+        data.pop("first_name", None), data.pop("last_name", None), data.pop("name", None)
+        return
+    full = names.full_name(first, last)
+    if len(full) > 120:
+        raise HTTPException(422, "Имя и фамилия вместе длиннее 120 символов")
+    data["first_name"], data["last_name"], data["name"] = first, last, full
+
+
 def _worker_create(db, user, data):
+    _worker_names_create(data)
     _worker_level_create(db, user, data)
     if user.role == "foreman":
         center = _own_center(user)
@@ -162,6 +194,7 @@ def _worker_create(db, user, data):
 
 
 def _worker_update(db, user, obj, data):
+    _worker_names_update(obj, data)
     _worker_level_update(db, user, obj, data)
     if user.role == "foreman" and "work_center_id" in data and data["work_center_id"] != obj.work_center_id:
         raise HTTPException(403, "Перевести работника на другой участок может руководитель проекта или администратор")
@@ -173,11 +206,64 @@ def _worker_update(db, user, obj, data):
 def _worker_before_delete(db, user, obj):
     """Удаляемый работник исчезает из назначенных исполнителей операций (ссылка не должна мешать удалению)."""
     db.execute(delete(OperationAssignee).where(OperationAssignee.tenant_id == user.tenant_id, OperationAssignee.worker_id == obj.id))
+    db.execute(delete(WorkerMachine).where(WorkerMachine.tenant_id == user.tenant_id, WorkerMachine.worker_id == obj.id))
 
 
 make_crud(router, "/workers", Worker, WorkerIn, WorkerPatch, "worker", fk={"work_center_id": WorkCenter},
           read_roles=READERS, write_roles=STAFF, row_scope=_worker_scope, row_check=_worker_check,
           before_create=_worker_create, before_update=_worker_update, before_delete=_worker_before_delete)
+
+
+class BulkChanges(BaseModel):
+    """Что менять выбранным работникам: передаются только нужные поля (work_center_id: null — снять с участка)."""
+    auto_plan: Optional[bool] = None
+    status: Optional[str] = Field(None, pattern="^(available|unavailable)$")
+    skill: Optional[float] = Field(None, gt=0, le=10)
+    perf: Optional[float] = Field(None, gt=0, le=10)
+    work_center_id: Optional[int] = None
+
+
+class BulkIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+    changes: BulkChanges
+
+
+@router.post("/workers/bulk")
+def workers_bulk(body: BulkIn, user: User = Depends(require(*STAFF)), db: Session = DB):
+    """Одна настройка — сразу нескольким выбранным работникам (участие в автопланировании, статус, квалификация, производительность, участок).
+    Всё или ничего. Бригадир — только работники своего участка и без смены участка. Автопланирование и участок влияют на план после перепланирования."""
+    ch = body.changes.model_dump(exclude_unset=True)
+    if not ch:
+        raise HTTPException(422, "Выберите, что изменить")
+    if user.role == "foreman" and "work_center_id" in ch:
+        raise HTTPException(403, "Перевести работников на другой участок может руководитель проекта или администратор")
+    if "skill" in ch:
+        check_level(db, user, ch["skill"], "Квалификация работника")
+    if ch.get("work_center_id") is not None:
+        get_or_404(db, WorkCenter, ch["work_center_id"], user)
+    for k in ("auto_plan", "status", "skill", "perf"):
+        if k in ch and ch[k] is None:
+            raise HTTPException(422, "Значение не может быть пустым")
+    ids = list(dict.fromkeys(body.ids))
+    ws = {w.id: w for w in db.scalars(scoped(Worker, user).where(Worker.id.in_(ids)))}
+    for i in ids:
+        if i not in ws:
+            raise HTTPException(404, "Работник не найден")
+        _worker_check(user, ws[i])
+    changed = 0
+    for i in ids:
+        w, diff = ws[i], {}
+        for k, v in ch.items():
+            if getattr(w, k) != v:
+                diff[k] = [getattr(w, k), v]
+                setattr(w, k, v)
+        if diff:
+            w.version = (w.version or 1) + 1
+            changed += 1
+            audit.log(db, user, "worker", w.id, "update", {**diff, "bulk": True})
+    db.flush()
+    return {"selected": len(ids), "updated": changed, "unchanged": len(ids) - changed,
+            "replan_needed": changed > 0 and bool({"auto_plan", "status", "work_center_id", "skill", "perf"} & set(ch))}
 
 
 class AbsenceIn(BaseModel):

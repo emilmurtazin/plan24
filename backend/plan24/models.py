@@ -115,7 +115,9 @@ class Worker(Base):
     __tablename__ = "workers"
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
-    name: Mapped[str] = mapped_column(String(120))
+    name: Mapped[str] = mapped_column(String(120))            # полное имя «Имя Фамилия» — собирается из first_name и last_name
+    first_name: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    last_name: Mapped[str] = mapped_column(String(100), default="", server_default="")
     work_center_id: Mapped[Optional[int]] = mapped_column(ForeignKey("work_centers.id"))
     perf: Mapped[float] = mapped_column(Float, default=1.0)
     skill: Mapped[float] = mapped_column(Float, default=1)
@@ -557,3 +559,24 @@ class NodeFactEffect(Base):
     fact_id: Mapped[int] = mapped_column(ForeignKey("facts.id"))
     delta: Mapped[float] = mapped_column(Float)
     created_new: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Machine(Base):
+    """Станок (оборудование) участка. Справочник: название, участок, состояние и допуск работников. Планировщик станки пока не учитывает."""
+    __tablename__ = "machines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    work_center_id: Mapped[Optional[int]] = mapped_column(ForeignKey("work_centers.id"))
+    status: Mapped[str] = mapped_column(String(16), default="available")        # available | unavailable (ремонт, простой)
+    note: Mapped[str] = mapped_column(String(400), default="", server_default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    __table_args__ = (UniqueConstraint("tenant_id", "name"),)
+
+
+class WorkerMachine(Base):
+    """Допуск работника к станку."""
+    __tablename__ = "worker_machines"
+    worker_id: Mapped[int] = mapped_column(ForeignKey("workers.id"), primary_key=True)
+    machine_id: Mapped[int] = mapped_column(ForeignKey("machines.id"), primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
