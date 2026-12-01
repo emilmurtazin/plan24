@@ -127,7 +127,10 @@ def plan_state(db: Session, tenant_id: int, days: list, worker_ids: Optional[lis
 
 
 def notify_plan_changes(db: Session, tenant_id: int, before: dict, after: dict, out: list, today: date, who: str = "Бригадир") -> int:
-    """Работнику — что изменилось в его плане на сегодня/завтра. Повторы одинакового состояния за день не шлём."""
+    """Работнику — что изменилось в его плане на сегодня/завтра. Повторы одинакового состояния за день не шлём.
+    Сейчас отключено (config.worker_plan_alerts): работники таких уведомлений не получают; утренние и вечерние сводки и напоминания не затронуты."""
+    if not config.worker_plan_alerts():
+        return 0
     names, sent = Names(db), 0
     for (wid, day) in sorted(set(before) | set(after), key=lambda k: (k[1], k[0])):
         if day not in (today, today + timedelta(days=1)):

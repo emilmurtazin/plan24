@@ -210,7 +210,8 @@ def test_alerts_can_be_switched_off_in_settings(full_org, tg):
 
 
 # ------------------------------------------------------------------ изменение плана → работнику
-def test_plan_edit_in_web_notifies_the_worker(full_org, tg):
+def test_plan_edit_in_web_notifies_the_worker(full_org, tg, monkeypatch):
+    monkeypatch.setenv("PLAN24_WORKER_PLAN_ALERTS", "1")          # уведомления об изменении плана по умолчанию выключены
     o = full_org
     fchat, wchat, w, me = team(o)
     key, t = task_key(w, 1)
@@ -283,7 +284,8 @@ def test_problem_flow_is_cancelled_by_menu_button(full_org, tg):
 
 
 # ------------------------------------------------------------------ отсутствие и перепланирование
-def test_worker_reports_absence_foreman_replans_from_bot(full_org, tg):
+def test_worker_reports_absence_foreman_replans_from_bot(full_org, tg, monkeypatch):
+    monkeypatch.setenv("PLAN24_WORKER_PLAN_ALERTS", "1")          # уведомления об изменении плана по умолчанию выключены
     o = full_org
     o.patch("/settings", json={"freeze_days": 0})
     fchat, wchat, w, me = team(o)

@@ -227,7 +227,8 @@ def test_foreman_grid_is_limited_to_own_section(full_org):
     assert o.delete(f"/plan-grid/assign/{fid}", "foreman").status_code == 403
 
 
-def test_assignment_notifies_the_worker_in_telegram(full_org, tg):
+def test_assignment_notifies_the_worker_in_telegram(full_org, tg, monkeypatch):
+    monkeypatch.setenv("PLAN24_WORKER_PLAN_ALERTS", "1")          # уведомления об изменении плана по умолчанию выключены
     o = full_org
     fchat, wchat, w, me = team(o)
     ol = first_order(o)
@@ -240,3 +241,18 @@ def test_assignment_notifies_the_worker_in_telegram(full_org, tg):
     assert r.status_code == 201, r.text
     got = sent_to(tg, wchat.chat_id, n)
     assert got and "изменил ваш план" in got[0]["text"]
+
+
+def test_plan_change_alerts_to_workers_are_off_by_default(full_org, tg):
+    """Назначение и правка плана не шлют работнику сообщение «изменил ваш план» (отключено; включается PLAN24_WORKER_PLAN_ALERTS=1)."""
+    o = full_org
+    fchat, wchat, w, me = team(o)
+    ol = first_order(o)
+    g = grid(o, ol, start=NEXT_MON)
+    ops = [x for x in g["operations"] if w["worker_id"] in x["eligible"]]
+    if not ops:
+        pytest.skip("у работника нет подходящей операции в первом заказе")
+    n = len(tg.sent)
+    r = o.post("/plan-grid/assign", json={"order_line_id": ol, "operation_id": ops[0]["operation_id"], "plan_date": TODAY.isoformat(), "worker_id": w["worker_id"], "qty": 1})
+    assert r.status_code == 201, r.text
+    assert not [m for m in sent_to(tg, wchat.chat_id, n) if "изменил ваш план" in m["text"]]

@@ -13,6 +13,11 @@ def env() -> str:
     return os.environ.get("PLAN24_ENV", "prod")
 
 
+def worker_plan_alerts() -> bool:
+    """Присылать работникам в Telegram «Руководитель/Бригадир изменил ваш план». По умолчанию выключено; включается PLAN24_WORKER_PLAN_ALERTS=1."""
+    return os.environ.get("PLAN24_WORKER_PLAN_ALERTS", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 ACCESS_TTL_MIN = 15
 PLATFORM_TTL_MIN = 60          # сессия панели суперадмина (без обновления: через час — войти заново)
 IMPERSONATE_TTL_MIN = 30       # вход под организацией для поддержки (без обновления)
